@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>GradeAI — Умный Помощник</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --accent: #6366f1; --bg: #f8fafc; --white: #ffffff; }
+        body { font-family: 'Inter', sans-serif; background: #eef2f7; margin: 0; padding: 20px; color: #1e293b; }
+        .container { max-width: 900px; margin: 0 auto; background: var(--white); padding: 40px; border-radius: 24px; box-shadow: 0 10px 40px rgba(0,0,0,0.05); }
+        .section { background: #fff; padding: 20px; border-radius: 16px; margin-bottom: 20px; border: 1px solid #e2e8f0; }
+        .subject-row { display: grid; grid-template-columns: 2.5fr 1fr 1fr 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+        input, select { padding: 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
+        .btn { padding: 12px 24px; border: none; border-radius: 10px; cursor: pointer; font-weight: 600; transition: 0.3s; }
+        .btn-primary { background: var(--accent); color: white; width: 100%; }
+        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 5px 15px rgba(99,102,241,0.3); }
+        #resultSection { display: none; margin-top: 30px; animation: fadeIn 0.5s; }
+        .gpa-box { background: linear-gradient(135deg, #6366f1, #a855f7); color: white; padding: 30px; border-radius: 20px; text-align: center; margin-bottom: 30px; }
+        .gpa-num { font-size: 70px; font-weight: 800; }
+
+        #chat-widget { position: fixed; bottom: 20px; right: 20px; z-index: 1000; }
+        #chat-box { display: none; width: 320px; height: 450px; background: white; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); flex-direction: column; overflow: hidden; margin-bottom: 15px; }
+        .chat-head { background: var(--accent); color: white; padding: 15px; font-weight: bold; }
+        .chat-msgs { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; background: #f9fafb; }
+        .msg { padding: 10px 14px; border-radius: 12px; max-width: 85%; font-size: 14px; line-height: 1.4; }
+        .ai { background: #e2e8f0; align-self: flex-start; }
+        .user { background: var(--accent); color: white; align-self: flex-end; }
+        .typing { background: #e2e8f0; align-self: flex-start; padding: 10px 14px; border-radius: 12px; font-size: 14px; color: #888; }
+        .chat-in { display: flex; padding: 10px; border-top: 1px solid #eee; }
+        .chat-in input { flex: 1; border: none; background: #f1f5f9; padding: 8px; border-radius: 5px; }
+        .chat-toggle { width: 60px; height: 60px; background: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-size: 24px; cursor: pointer; box-shadow: 0 5px 15px rgba(0,0,0,0.2); float: right; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1 style="text-align: center; color: var(--accent);">GradeAI Analyzer 🚀</h1>
+
+    <div class="section">
+        <h3>📂 Загрузить Excel</h3>
+        <input type="file" id="xlInput">
+        <button class="btn btn-primary" style="margin-top:10px" onclick="uploadXl()">Анализировать файл</button>
+    </div>
+
+    <div class="section">
+        <h3>✍️ Ручной ввод</h3>
+        <div id="rowContainer"></div>
+        <button class="btn btn-primary" onclick="calcManual()">Рассчитать мой GPA</button>
+    </div>
+
+    <div id="resultSection">
+        <div class="gpa-box">
+            <div style="font-size: 14px; opacity: 0.8;">ВАШ СРЕДНИЙ БАЛЛ</div>
+            <div class="gpa-num" id="gpaOut">0.0</div>
+        </div>
+        <canvas id="gradeChart" height="150"></canvas>
+    </div>
+</div>
+
+<div id="chat-widget">
+    <div id="chat-box">
+        <div class="chat-head">AI Помощник</div>
+        <div class="chat-msgs" id="chatMsgs">
+            <div class="msg ai">Привет! Загрузи оценки и я помогу их проанализировать 📊</div>
+        </div>
+        <div class="chat-in">
+            <input type="text" id="chatInput" placeholder="Спроси о чем угодно..." onkeydown="if(event.key==='Enter') sendChat()">
+            <button onclick="sendChat()" style="background:none; border:none; cursor:pointer; font-size:20px">➔</button>
+        </div>
+    </div>
+    <div class="chat-toggle" onclick="toggleChat()">💬</div>
+</div>
+
+<script>
+    let chart = null;
+    let lastGradesContext = null; // сюда сохраняем оценки после расчёта
+
+    const gOpts = `<option value="0">—</option><option value="5">5</option><option value="4">4</option><option value="3">3</option><option value="2">2</option>`;
+
+    function addRow() {
+        const d = document.createElement('div'); d.className = 'subject-row';
+        d.innerHTML = `<input type="text" class="n" placeholder="Предмет"><select class="q">${gOpts}</select><select class="q">${gOpts}</select><select class="q">${gOpts}</select><select class="q">${gOpts}</select>`;
+        document.getElementById('rowContainer').appendChild(d);
+    }
+    for(let i = 0; i < 4; i++) addRow();
+
+    function toggleChat() {
+        const b = document.getElementById('chat-box');
+        b.style.display = b.style.display === 'flex' ? 'none' : 'flex';
+    }
+
+    // Формируем текст с оценками для ИИ
+    function buildGradesContext(subjects) {
+        if (!subjects || subjects.length === 0) return null;
+        return subjects
+            .filter(s => s.name)
+            .map(s => {
+                const validGrades = s.grades.filter(g => g > 0);
+                const avg = validGrades.length > 0
+                    ? (validGrades.reduce((a, b) => a + b, 0) / validGrades.length).toFixed(2)
+                    : '—';
+                return `${s.name}: оценки [${validGrades.join(', ')}], средний балл ${avg}`;
+            })
+            .join('\n');
+    }
+
+    async function sendChat() {
+        const inp = document.getElementById('chatInput');
+        const box = document.getElementById('chatMsgs');
+        if (!inp.value.trim()) return;
+
+        const text = inp.value;
+        inp.value = '';
+
+        box.innerHTML += `<div class="msg user">${text}</div>`;
+
+        // Индикатор загрузки
+        const typingId = 'typing-' + Date.now();
+        box.innerHTML += `<div class="msg typing" id="${typingId}">ИИ печатает...</div>`;
+        box.scrollTop = box.scrollHeight;
+
+        const res = await fetch('http://127.0.0.1:8000/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                message: text,
+                grades_context: lastGradesContext  // передаём оценки если есть
+            })
+        });
+        const data = await res.json();
+
+        document.getElementById(typingId)?.remove();
+        box.innerHTML += `<div class="msg ai">${data.reply}</div>`;
+        box.scrollTop = box.scrollHeight;
+    }
+
+    async function uploadXl() {
+        const f = document.getElementById('xlInput').files[0];
+        const fd = new FormData(); fd.append("file", f);
+        const res = await fetch('http://127.0.0.1:8000/upload', { method: 'POST', body: fd });
+        const data = await res.json();
+        render(data);
+    }
+
+    async function calcManual() {
+        const subjects = [];
+        document.querySelectorAll('.subject-row').forEach(r => {
+            const name = r.querySelector('.n').value;
+            const grades = Array.from(r.querySelectorAll('.q')).map(s => parseInt(s.value));
+            if (name) subjects.push({ name, grades });
+        });
+
+        // Сохраняем контекст оценок для чата
+        lastGradesContext = buildGradesContext(subjects);
+
+        const res = await fetch('http://127.0.0.1:8000/analyze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ subjects })
+        });
+        render(await res.json());
+    }
+
+    function render(data) {
+        document.getElementById('resultSection').style.display = 'block';
+        document.getElementById('gpaOut').innerText = data.gpa;
+        const ctx = document.getElementById('gradeChart');
+        if (chart) chart.destroy();
+        chart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: data.chart_labels,
+                datasets: [{ label: 'Балл', data: data.chart_values, backgroundColor: '#6366f1', borderRadius: 8 }]
+            }
+        });
+
+        // Уведомляем пользователя в чате
+        const box = document.getElementById('chatMsgs');
+        box.innerHTML += `<div class="msg ai">✅ Оценки загружены! Теперь я знаю твою успеваемость. Спроси меня что-нибудь, например: <b>«По какому предмету мне надо подтянуться?»</b></div>`;
+        box.scrollTop = box.scrollHeight;
+
+        window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+    }
+</script>
+</body>
+</html>
